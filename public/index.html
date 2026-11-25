@@ -296,6 +296,9 @@ input[type=date].in{padding:0 10px}
 .rrow .pct{color:var(--ink3);text-align:right;font-size:12px}
 .rep-total{font-size:36px;font-weight:700;line-height:1.1}
 .rep-sub{font-size:13px;color:var(--ink2);margin:4px 0 12px}
+.inst-bar{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink2);margin-top:2px}
+.tube.sm{height:8px;margin:0;flex:1}
+.tube.sm i::after{display:none}
 .preview{white-space:pre-wrap;font-size:12px;line-height:1.6;color:var(--ink2);padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.55);max-height:220px;overflow:auto}
 .dfoot{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;align-items:center;flex-wrap:wrap}
 .dfoot .del{margin-right:auto;color:var(--bad)}
@@ -462,9 +465,22 @@ body.locked .wrap,body.locked .simbar{visibility:hidden}
   <form class="glass sheet" id="form" method="dialog" autocomplete="off">
     <h2 id="dlgTitle">新增固定支出</h2>
     <div class="field"><label for="fName">名称</label><input class="in" id="fName" maxlength="40" required placeholder="比如：房租、宽带、视频会员"></div>
+    <label class="switch-row" for="fInst"><span><b>分期付款</b><small>手机、电脑、信用卡账单分期等：选好期数，还完自动结束</small></span><input type="checkbox" id="fInst"><span class="track" aria-hidden="true"></span></label>
+    <div id="instBox" hidden>
+      <div class="field"><span class="lab">期数</span><div class="pick" id="instPick"></div>
+        <input class="in num" id="fInstN" type="number" inputmode="numeric" min="2" max="120" step="1" placeholder="自定义期数（2–120）" style="margin-top:8px" hidden></div>
+      <div class="two">
+        <div class="field"><label for="fInstStart">首期是哪个月</label><input class="in" id="fInstStart" type="month"><div class="hint">已经还了几期的，选第一期的月份</div></div>
+        <div class="field"><span class="lab">按总价算每期（可选）</span><div class="two" style="gap:8px">
+          <div class="unit-in"><input class="in num" id="fInstPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="总价" aria-label="总价"><span>元</span></div>
+          <div class="unit-in"><input class="in num" id="fInstRate" type="number" inputmode="decimal" min="0" max="100" step="0.01" placeholder="总费率" aria-label="总手续费率"><span>%</span></div>
+        </div><div class="hint">填了会自动算出每期金额</div></div>
+      </div>
+      <div class="phist" id="instSum" style="margin-bottom:14px"></div>
+    </div>
     <div class="two">
-      <div class="field"><label for="fAmount">金额</label><div class="amount-in"><select class="cur" id="fCur" aria-label="货币"></select><input class="in num" id="fAmount" type="number" inputmode="decimal" min="0.01" step="0.01" required placeholder="0"></div><div class="fx-hint num" id="fxHint"></div></div>
-      <div class="field"><span class="lab">付款周期</span>
+      <div class="field"><label for="fAmount" id="fAmountLab">金额</label><div class="amount-in"><select class="cur" id="fCur" aria-label="货币"></select><input class="in num" id="fAmount" type="number" inputmode="decimal" min="0.01" step="0.01" required placeholder="0"></div><div class="fx-hint num" id="fxHint"></div></div>
+      <div class="field" id="cycleField"><span class="lab">付款周期</span>
         <div class="pick" id="cyclePick">
           <input type="radio" name="cycle" id="cy1" value="monthly" checked><label for="cy1">月付</label>
           <input type="radio" name="cycle" id="cy3" value="quarterly"><label for="cy3">季付</label>
@@ -481,7 +497,7 @@ body.locked .wrap,body.locked .simbar{visibility:hidden}
       <div class="field"><label for="fMethod">支付方式</label><input class="in" id="fMethod" maxlength="30" placeholder="支付宝 / 招行信用卡…" list="methodList"><datalist id="methodList"></datalist></div>
       <div class="field"><label for="fNote">备注</label><input class="in" id="fNote" maxlength="80" placeholder="可选"></div>
     </div>
-    <div class="two">
+    <div class="two" id="trialRow">
       <div class="field"><label for="fTrial">免费试用到（可选）</label><input class="in" id="fTrial" type="date"><div class="hint">这天之前不扣费，之后开始计入</div></div>
       <div class="field"><label for="fEnd">到期 / 合约结束（可选）</label><input class="in" id="fEnd" type="date"><div class="hint">这天之后不再扣费</div></div>
     </div>
@@ -579,6 +595,7 @@ const CATS = [
   {k:'交通',     c:'#ffcb9a', d:'#c27530'},
   {k:'保险',     c:'#adbcfc', d:'#4c60c6'},
   {k:'健康运动', c:'#c2e6a0', d:'#5a972b'},
+  {k:'分期还款', c:'#a8dcef', d:'#2b8bab'},
   {k:'其他',     c:'#ddcfbd', d:'#8a7457'},
 ];
 const catOf = k => CATS.find(c => c.k === k) || CATS[CATS.length - 1];
@@ -622,6 +639,9 @@ const sod = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const daysBetween = (a, b) => Math.round((sod(b) - sod(a)) / 864e5);
 const md = d => `${d.getMonth() + 1}月${d.getDate()}日`;
 const keyLabel = key => { const [y, m] = parseKey(key); return `${y}年${m + 1}月`; };
+
+const monthDiff = (a, b) => { const [y1, m1] = parseKey(a), [y2, m2] = parseKey(b); return (y2 - y1) * 12 + (m2 - m1); };
+const normInst = v => (v && typeof v === 'object' && isKey(v.start) && clampInt(v.n, 0, 120, 0) >= 1) ? {n: clampInt(v.n, 1, 120, 1), start: v.start} : null;
 
 /* ================= 状态 ================= */
 const emptyState = () => ({version:2, sample:false, since:ymKey(new Date()), items:[], paid:{}, unpaid:{}, settings:mergeSettings(null)});
@@ -682,8 +702,21 @@ const dueDay = (it, y, m) => Math.min(it.dueDay || 1, dim(y, m));
 const inPause = (it, d) => (it.pauses || []).some(p => { const f = parseDate(p.from), t = parseDate(p.to); return f && f <= d && (!t || d < t); });
 const pausedNow = it => (it.pauses || []).some(p => !p.to);
 // 某月实际扣款日；不扣返回 null（考虑开始月份、试用期、到期、暂停）
+const periodOf = (it, key) => it.inst ? monthDiff(it.inst.start, key) + 1 : 0;
+// 分期进度：一共几期、到今天为止已经扣了几期、最后一期是哪天
+function instInfo(it, t) {
+  const n = it.inst.n, today = sod(t || new Date());
+  let done = 0;
+  for (let i = 0; i < n; i++) {
+    const [y, m] = parseKey(addMonths(it.inst.start, i));
+    if (new Date(y, m, dueDay(it, y, m)) <= today) done++; else break;
+  }
+  const [ly, lm] = parseKey(addMonths(it.inst.start, n - 1));
+  return {n, done, left: n - done, lastKey: addMonths(it.inst.start, n - 1), lastDate: new Date(ly, lm, dueDay(it, ly, lm))};
+}
 function occurrence(it, y, m) {
-  if (!dueIn(it, y, m)) return null;
+  if (it.inst) { const pr = periodOf(it, keyOf(y, m)); if (pr < 1 || pr > it.inst.n) return null; }
+  else if (!dueIn(it, y, m)) return null;
   if (it.added && keyOf(y, m) < it.added) return null;
   const d = new Date(y, m, dueDay(it, y, m)), tr = parseDate(it.trialEnd), en = parseDate(it.endDate);
   if ((tr && d < tr) || (en && d > en) || inPause(it, d)) return null;
@@ -691,6 +724,7 @@ function occurrence(it, y, m) {
 }
 function lifeState(it, t) {
   if (pausedNow(it)) return 'paused';
+  if (it.inst && sod(t) > instInfo(it, t).lastDate) return 'done';
   const today = sod(t), en = parseDate(it.endDate), tr = parseDate(it.trialEnd);
   if (en && en < today) return 'ended';
   if (tr && today < tr) return 'trial';
@@ -719,6 +753,7 @@ function statusOf(it, t) {
   const ls = lifeState(it, t);
   if (ls === 'paused') return {t:'off', label:'已暂停'};
   if (ls === 'ended') return {t:'off', label:'已到期'};
+  if (ls === 'done') return {t:'paid', label:'已还清 🎉'};
   if (ls === 'trial') return {t:'trial', label:`试用中 · 剩 ${daysBetween(t, parseDate(it.trialEnd))} 天`};
   const y = t.getFullYear(), m = t.getMonth(), key = ymKey(t), occ = occurrence(it, y, m);
   if (!occ) { const n = nextDue(it, t); return {t:'off', label: n ? `${md(n)}扣` : '本月不扣'}; }
@@ -729,6 +764,7 @@ function statusOf(it, t) {
   return {t: diff <= 3 ? 'soon' : 'wait', label: it.auto ? `${diff} 天后自动扣` : `${diff} 天后`};
 }
 function whenText(it) {
+  if (it.inst) return `每月 ${it.dueDay} 日 · 分 ${it.inst.n} 期`;
   if (it.cycle === 'monthly') return `每月 ${it.dueDay} 日`;
   if (it.cycle === 'yearly') return `每年 ${it.dueMonth} 月 ${it.dueDay} 日`;
   const ms = [0, 1, 2, 3].map(k => ((it.dueMonth - 1 + k * 3) % 12) + 1).sort((a, b) => a - b);
@@ -748,7 +784,8 @@ function normalize(d) {
     amount: Math.max(0, round2(Number(x.amount) || 0)),
     currency: validCur(x.currency) ? x.currency : 'CNY',
     auto: !!x.auto,
-    cycle: CYCLE[x.cycle] ? x.cycle : 'monthly',
+    cycle: x.inst ? 'monthly' : (CYCLE[x.cycle] ? x.cycle : 'monthly'),
+    inst: normInst(x.inst),
     dueDay: clampInt(x.dueDay, 1, 31, 1),
     dueMonth: clampInt(x.dueMonth, 1, 12, 1),
     method: String(x.method || '').slice(0, 30),
@@ -987,7 +1024,7 @@ function renderStats(t, pool, avg) {
     const cd = days === 0 ? '就是今天' : days === 1 ? '明天' : `还有 ${days} 天`;
     html = `<div class="next"><div class="bubble" style="--c:${c.c}"><b class="num">${best.d.getDate()}</b><span>${best.d.getMonth() + 1}月</span></div>
       <div><h3>${esc(best.it.name)} · <span class="num">${moneyCur(best.it.amount, best.it.currency)}</span>${best.it.currency !== 'CNY' ? `<span class="pill p-fx num" style="margin-left:6px">≈ ${money0(cnyOf(best.it))}</span>` : ''}</h3>
-      <p><span class="cd">${cd}</span> · 周${WD[best.d.getDay()]}${best.it.method ? ' · ' + esc(best.it.method) : ''}${best.it.auto ? ' · 自动扣款' : ''}</p></div></div>`;
+      <p><span class="cd">${cd}</span> · 周${WD[best.d.getDay()]}${best.it.method ? ' · ' + esc(best.it.method) : ''}${best.it.auto ? ' · 自动扣款' : ''}${best.it.inst ? ` · 第 ${periodOf(best.it, ymKey(best.d))}/${best.it.inst.n} 期` : ''}</p></div></div>`;
   } else {
     html = `<div class="next"><p>暂时没有待扣款的项目</p></div>`;
   }
@@ -1123,7 +1160,7 @@ function renderMonthDetail(t, d) {
         : `<span class="st st-wait">${daysBetween(today, occ)} 天后</span>`;
       btn = `<button class="mini" data-act="paid" data-id="${esc(it.id)}" data-key="${d.k}">${paid ? '撤销' : '标记已付'}</button>`;
     }
-    return `<div class="mrow"><span class="mdate num">${occ.getMonth() + 1}/${occ.getDate()}</span><i class="dot" style="--c:${c.c}"></i><span class="mname">${esc(it.name)}</span>
+    return `<div class="mrow"><span class="mdate num">${occ.getMonth() + 1}/${occ.getDate()}</span><i class="dot" style="--c:${c.c}"></i><span class="mname">${esc(it.name)}${it.inst ? ` <small style="color:var(--ink3)">${periodOf(it, d.k)}/${it.inst.n} 期</small>` : ''}</span>
       <span class="mamt num">${moneyCur(p.amount, p.currency)}${p.currency !== 'CNY' ? `<small>≈${money0(cny)}</small>` : ''}</span>${st}${btn || '<span></span>'}</div>`;
   }).join('');
   $('#mDetail').innerHTML = head + `<div class="mlist">${rows}</div>`;
@@ -1175,7 +1212,7 @@ function priceChange(it, t) {
 function renderList(t) {
   const y = t.getFullYear(), m = t.getMonth(), key = ymKey(t), today = sod(t);
   let items = state.items.filter(matchFilter);
-  const rank = it => { const ls = lifeState(it, t); return ls === 'paused' || ls === 'ended' ? 2 : 0; };
+  const rank = it => { const ls = lifeState(it, t); return ls === 'paused' || ls === 'ended' || ls === 'done' ? 2 : 0; };
   if (ui.sort === 'amount') items.sort((a, b) => rank(a) - rank(b) || monthlyOf(b) - monthlyOf(a));
   else {
     const k = it => {
@@ -1189,6 +1226,7 @@ function renderList(t) {
   $('#listCount').textContent = state.items.length ? `${items.length} 项` : '';
   $('#list').innerHTML = items.map(it => {
     const c = catOf(it.category), st = statusOf(it, t), ls = lifeState(it, t), occ = occurrence(it, y, m);
+    const ii = it.inst ? instInfo(it, t) : null;
     const paid = isPaid(it, key), sim = ui.sim.has(it.id), cyc = CYCLE[it.cycle];
     const tr = parseDate(it.trialEnd), en = parseDate(it.endDate);
     const pills = [
@@ -1199,12 +1237,13 @@ function renderList(t) {
       priceChange(it, t),
     ].join('');
     const canPay = !!occ && ls !== 'paused';
-    return `<article class="card glass${sim ? ' sim' : ''}${ls === 'paused' || ls === 'ended' ? ' dim' : ''}" data-id="${esc(it.id)}">
+    return `<article class="card glass${sim ? ' sim' : ''}${ls === 'paused' || ls === 'ended' || ls === 'done' ? ' dim' : ''}" data-id="${esc(it.id)}">
       <span class="tint" style="--c:${c.c}"></span>
       <div class="row"><span class="cat"><i class="dot" style="--c:${c.d}"></i>${esc(c.k)}</span><span class="st st-${st.t}">${st.label}</span></div>
       <h3>${esc(it.name)}</h3>
       <div class="amt num">${moneyCur(it.amount, it.currency)}<small>/${cyc.unit}</small>${it.currency !== 'CNY' ? `<span class="pill p-fx" style="margin-left:8px;vertical-align:middle">≈ ${money0(cnyOf(it))}</span>` : ''}</div>
       <div class="meta">${cyc.label} · ${whenText(it)}${it.method ? ' · ' + esc(it.method) : ''}${pills}</div>
+      ${ii ? `<div class="inst-bar"><div class="tube sm"><i style="width:${(ii.done / ii.n * 100).toFixed(1)}%"></i></div><span class="num">${ii.left ? `已还 ${ii.done}/${ii.n} 期 · 还剩 ${moneyCur(ii.left * it.amount, it.currency)}${ii.left === 1 ? ' · 最后一期' : ''}` : `${ii.n} 期全部还清`}</span></div>` : ''}
       ${it.note ? `<p class="note">${esc(it.note)}</p>` : ''}
       <div class="acts">
         <button class="cbtn${paid ? ' paid' : ''}" data-act="paid" ${canPay ? '' : 'disabled'}>${paid ? ICON_CHECK + (autoPaid(it, key) ? '已自动扣' : '已付') : canPay ? '标记已付' : ls === 'paused' ? '已暂停' : '本月不扣'}</button>
@@ -1288,6 +1327,53 @@ function updateFxHint() {
 }
 $('#fCur').addEventListener('change', updateFxHint);
 $('#fAmount').addEventListener('input', updateFxHint);
+const INST_N = [3, 6, 9, 12, 18, 24, 36];
+$('#instPick').innerHTML = INST_N.map(n => `<input type="radio" name="instn" id="in${n}" value="${n}"><label for="in${n}">${n} 期</label>`).join('')
+  + `<input type="radio" name="instn" id="inX" value="x"><label for="inX">自定义</label>`;
+const instN = () => { const v = document.querySelector('input[name=instn]:checked')?.value; return v === 'x' ? clampInt($('#fInstN').value, 2, 120, 0) : Number(v) || 0; };
+function syncInstUI(fromToggle) {
+  const on = $('#fInst').checked;
+  $('#instBox').hidden = !on;
+  $('#cycleField').hidden = on;
+  $('#trialRow').hidden = on;
+  if (on) $('#monthField').hidden = true; else syncCycleUI();
+  $('#fAmountLab').textContent = on ? '每期金额' : '金额';
+  $('#fInstN').hidden = document.querySelector('input[name=instn]:checked')?.value !== 'x';
+  if (on && fromToggle && !ui.editing) {   // 新建分期：默认自动扣款、归到「分期还款」
+    $('#fAuto').checked = true;
+    $('#ct' + CATS.findIndex(c => c.k === '分期还款')).checked = true;
+  }
+  updateInstSum();
+}
+function instFromPrice() {   // 按总价和费率算每期金额
+  const n = instN(), price = parseFloat($('#fInstPrice').value), rate = parseFloat($('#fInstRate').value) || 0;
+  if (price > 0 && n) { $('#fAmount').value = round2(price * (1 + rate / 100) / n); updateFxHint(); }
+  updateInstSum();
+}
+function updateInstSum() {
+  if (!$('#fInst').checked) return;
+  const n = instN(), per = parseFloat($('#fAmount').value), cur = $('#fCur').value, price = parseFloat($('#fInstPrice').value);
+  const start = isKey($('#fInstStart').value) ? $('#fInstStart').value : ymKey(new Date());
+  if (!n) { $('#instSum').textContent = '先选一个期数'; return; }
+  const last = addMonths(start, n - 1);
+  const rows = [[`共 ${n} 期`, `${keyLabel(start)} 起 · ${keyLabel(last)} 还完`]];
+  if (per > 0) {
+    rows.push(['每期', moneyCur(per, cur)], ['合计', moneyCur(round2(per * n), cur)]);
+    const rate = parseFloat($('#fInstRate').value) || 0;   // 没填费率时，几分钱的差只是四舍五入，不算手续费
+    if (price > 0 && rate > 0) rows.push(['其中手续费', moneyCur(round2(per * n - price), cur)]);
+    const passed = Math.max(0, Math.min(n, monthDiff(start, ymKey(new Date()))));
+    if (passed > 0) rows.push(['今天之前已过', `${passed} 期，还剩 ${n - passed} 期`]);
+  }
+  $('#instSum').innerHTML = rows.map(([a, b]) => `<div><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('');
+}
+$('#fInst').addEventListener('change', () => syncInstUI(true));
+$('#instPick').addEventListener('change', () => { syncInstUI(false); instFromPrice(); });
+$('#fInstN').addEventListener('input', instFromPrice);
+$('#fInstPrice').addEventListener('input', instFromPrice);
+$('#fInstRate').addEventListener('input', instFromPrice);
+$('#fInstStart').addEventListener('change', updateInstSum);
+$('#fAmount').addEventListener('input', updateInstSum);
+$('#fCur').addEventListener('change', updateInstSum);
 function syncCycleUI() {
   const cy = document.querySelector('input[name=cycle]:checked').value;
   $('#monthField').hidden = cy === 'monthly';
@@ -1315,8 +1401,16 @@ function openEditor(it) {
   const ps = it ? it.prices : [];
   $('#priceBox').hidden = ps.length < 2;
   $('#priceHist').innerHTML = [...ps].reverse().map((p, i) => `<div><span>${keyLabel(p.from)}起${i === 0 ? '（当前）' : ''}</span><b class="num">${moneyCur(p.amount, p.currency)}${p.currency !== 'CNY' ? ` ≈ ${money0(toCny(p.amount, p.currency))}` : ''}</b></div>`).join('');
+  const ins = it && it.inst;
+  $('#fInst').checked = !!ins;
+  const nn = ins ? ins.n : 12;
+  (document.querySelector(`input[name=instn][value="${nn}"]`) || $('#inX')).checked = true;
+  $('#fInstN').value = INST_N.includes(nn) ? '' : nn;
+  $('#fInstStart').value = ins ? ins.start : ymKey(new Date());
+  $('#fInstPrice').value = ''; $('#fInstRate').value = '';
   updateFxHint();
   syncCycleUI();
+  syncInstUI(false);
   dlg.showModal();
   setTimeout(() => $('#fName').focus(), 50);
 }
@@ -1335,19 +1429,22 @@ $('#form').addEventListener('submit', e => {
   if (!name) return $('#fName').focus();
   if (!(amount > 0)) return $('#fAmount').focus();
   const trialEnd = $('#fTrial').value, endDate = $('#fEnd').value;
-  if (trialEnd && endDate && endDate < trialEnd) { toast('到期日不能早于试用结束日'); return $('#fEnd').focus(); }
+  const instOn = $('#fInst').checked, nInst = instN();
+  if (instOn && !nInst) { toast('请选择期数'); return; }
+  if (!instOn && trialEnd && endDate && endDate < trialEnd) { toast('到期日不能早于试用结束日'); return $('#fEnd').focus(); }
   const currency = validCur($('#fCur').value) ? $('#fCur').value : 'CNY';
   const data = {
     name, amount, currency,
     auto: $('#fAuto').checked,
-    cycle: document.querySelector('input[name=cycle]:checked').value,
+    cycle: instOn ? 'monthly' : document.querySelector('input[name=cycle]:checked').value,
     dueDay: clampInt($('#fDay').value, 1, 31, 1),
     dueMonth: clampInt($('#fMonth').value, 1, 12, 1),
     category: document.querySelector('input[name=cat]:checked')?.value || '其他',
     method: $('#fMethod').value.trim().slice(0, 30),
     note: $('#fNote').value.trim().slice(0, 80),
-    trialEnd: isDate(trialEnd) ? trialEnd : '',
-    endDate: isDate(endDate) ? endDate : '',
+    trialEnd: !instOn && isDate(trialEnd) ? trialEnd : '',
+    endDate: !instOn && isDate(endDate) ? endDate : '',
+    inst: instOn ? {n: nInst, start: isKey($('#fInstStart').value) ? $('#fInstStart').value : ymKey(new Date())} : null,
   };
   const cur = ymKey(new Date());
   let it = ui.editing && state.items.find(i => i.id === ui.editing);

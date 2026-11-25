@@ -39,7 +39,7 @@ DEFAULTS = {"telegram": True, "bark": True, "hour": 9, "lead": 1, "autoLead": 3,
             "monthly": True, "late": True, "trial": True, "budget": True, "annual": True}
 LIMITS = {"hour": (0, 23), "lead": (0, 15), "autoLead": (0, 15), "bigLead": (0, 60)}
 SECTIONS = [("today", "📌 今天要付"), ("late", "⚠️ 已过扣款日还没付"), ("soon", "⏰ 即将扣款"),
-            ("big", "🗓 年付 / 季付"), ("auto", "🔁 即将自动续费（不需要的话记得提前取消）"),
+            ("big", "🗓 年付 / 季付"), ("inst", "💳 分期即将扣款"), ("auto", "🔁 即将自动续费（不需要的话记得提前取消）"),
             ("trial", "🎁 试用即将结束"), ("end", "📄 即将到期")]
 
 
@@ -143,9 +143,41 @@ def paused_now(it):
     return any(isinstance(p, dict) and not p.get("to") for p in it.get("pauses") or [])
 
 
+def _inst(it):
+    """分期：返回 (期数, 首期月份)，不是分期返回 None。"""
+    v = it.get("inst")
+    if isinstance(v, dict) and MONTH_RE.match(str(v.get("start", ""))):
+        n = _int(v.get("n"), 0)
+        if 1 <= n <= 120:
+            return n, v["start"]
+    return None
+
+
+def _mdiff(a, b):
+    return (int(b[:4]) - int(a[:4])) * 12 + int(b[5:]) - int(a[5:])
+
+
+def period(it, key):
+    """某月是分期的第几期（不是分期返回 0）。"""
+    ins = _inst(it)
+    return _mdiff(ins[1], key) + 1 if ins else 0
+
+
+def _inst_last(it):
+    n, start = _inst(it)
+    t = int(start[:4]) * 12 + int(start[5:]) - 1 + n - 1
+    y, m = t // 12, t % 12 + 1
+    return dt.date(y, m, _due_day(it, y, m))
+
+
 def occurrence(it, y, m):
     """某月的实际扣款日；不扣则返回 None。"""
-    if not _due_in(it, y, m):
+    ins = _inst(it)
+    if ins:
+        p = _mdiff(ins[1], _key(y, m)) + 1
+        if p < 1 or p > ins[0]:
+            return None
+    elif not _due_in(it, y, m):
         return None
     added = it.get("added") or ""
     if added and _key(y, m) < added:
@@ -160,6 +192,8 @@ def occurrence(it, y, m):
 def life(it, today):
     if paused_now(it):
         return "paused"
+    if _inst(it) and today > _inst_last(it):
+        return "done"
     en, tr = _date(it.get("endDate")), _date(it.get("trialEnd"))
     if en and en < today:
         return "ended"
@@ -225,11 +259,15 @@ def _money(amount, cur):
     return f"{SYMBOL.get(cur, '¥')}{amount:,.{dec}f}"
 
 
-def _label(it, R, fee):
+def _label(it, R, fee, key=None):
     amt, cur = float(it.get("amount") or 0), it.get("currency") or "CNY"
     s = f"{it.get('name', '')} {_money(amt, cur)}"
     if cur != "CNY":
         s += f"（≈¥{cny_on(amt, cur, None, R, fee):,.0f}）"
+    ins = _inst(it)
+    if ins and key:
+        p = period(it, key)
+        s += f"（第 {p}/{ins[0]} 期{'，最后一期 🎉' if p == ins[0] else ''}）"
     return s
 
 
@@ -270,21 +308,21 @@ def build(state, today, sent, R):
             tag = f"{_when(days)} {occ.month}/{occ.day}："
             if it.get("auto"):
                 if 0 < days <= max(s["autoLead"], s["bigLead"] if big else 0):
-                    add("auto", f"auto:{iid}:{occ}", tag + _label(it, R, fee), occ)
+                    add("inst" if _inst(it) else "auto", f"auto:{iid}:{occ}", tag + _label(it, R, fee, mkey), occ)
             elif days == 0:
-                if add("today", f"today:{iid}:{occ}", _label(it, R, fee), occ):
+                if add("today", f"today:{iid}:{occ}", _label(it, R, fee, mkey), occ):
                     act(it, mkey)
             elif big and days <= s["bigLead"]:
                 if add("big", f"big:{iid}:{occ}", tag + _label(it, R, fee) + ("（年付）" if it.get("cycle") == "yearly" else "（季付）"), occ):
                     act(it, mkey)
             elif not big and days <= s["lead"]:
-                if add("soon", f"soon:{iid}:{occ}", tag + _label(it, R, fee), occ):
+                if add("soon", f"soon:{iid}:{occ}", tag + _label(it, R, fee, mkey), occ):
                     act(it, mkey)
         if s["late"] and not it.get("auto"):
             occ = occurrence(it, today.year, today.month)
             mkey = _key(today.year, today.month)
             if occ and 1 <= (today - occ).days <= 3 and not is_paid(state, it, mkey, today):
-                if add("late", f"late:{iid}:{occ}", f"{_label(it, R, fee)}（{occ.month}/{occ.day}，已过 {(today - occ).days} 天）", occ):
+                if add("late", f"late:{iid}:{occ}", f"{_label(it, R, fee, mkey)}（{occ.month}/{occ.day}，已过 {(today - occ).days} 天）", occ):
                     act(it, mkey)
         if s["trial"]:
             tr = _date(it.get("trialEnd"))
