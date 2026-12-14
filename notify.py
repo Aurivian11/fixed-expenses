@@ -408,6 +408,8 @@ def year_report(state, year, R, today):
                 occ = occurrence(it, y, int(k[5:]))
                 if not occ or occ > today:
                     continue
+                if not is_paid(state, it, k, today):
+                    continue
                 amt, cur = price_at(it, k)
                 v = cny_on(amt, cur, occ.isoformat(), R, fee)
                 out["total"] += v
